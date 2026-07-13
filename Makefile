@@ -42,7 +42,11 @@ BUILD := build
 SWIFTFLAGS := -target armv4t-none-none-eabi \
               -enable-experimental-feature Embedded \
               -wmo -Osize \
-              -module-name Hello
+              -module-name Hello \
+              -Xcc -ffreestanding \
+              -Xcc -fmodule-map-file=plugin/module.modulemap
+
+SWIFT_SRC := source/Hello.swift source/Rockbox.swift
 
 .PHONY: all swift toolchain rockbox-tree sync rock install clean distclean
 
@@ -54,9 +58,9 @@ $(BUILD):
 #---------------------------------------------------------------------------------
 # Stage 1: Swift -> armv4t object -> audited static archive.
 #---------------------------------------------------------------------------------
-$(BUILD)/hello.swift.o: source/Hello.swift | $(BUILD)
+$(BUILD)/hello.swift.o: $(SWIFT_SRC) plugin/module.modulemap plugin/rockbox_shim.h | $(BUILD)
 	@echo compiling Swift \(armv4t\)
-	$(SWIFTC) $(SWIFTFLAGS) -c source/Hello.swift -o $@
+	$(SWIFTC) $(SWIFTFLAGS) -c $(SWIFT_SRC) -o $@
 
 $(BUILD)/libhello.a: $(BUILD)/hello.swift.o scripts/check-undefined.sh
 	sh scripts/check-undefined.sh $< $(NM)
