@@ -1,63 +1,140 @@
 # swift-embedded-ipod
 
-Embedded Swift for the iPod Nano 2G, running as a [Rockbox](https://www.rockbox.org)
-plugin. This is a minimal "hello world": `source/Hello.swift` compiles to a
-freestanding ARMv4T object (the Nano 2G's FPU-less ARM940T has no OS, no
-libc, and no Swift runtime beyond what Embedded Swift itself needs), and
-`plugin/hello.c` is the Rockbox plugin that calls into it.
+Embedded Swift for the iPod Nano 2G, running as [Rockbox](https://www.rockbox.org)
+plugins. Each example under `examples/` compiles to a freestanding ARMv4T
+object (the Nano 2G's FPU-less ARM940T has no OS, no libc, and no Swift
+runtime beyond what Embedded Swift itself needs) and pairs it with a thin C
+host that's the actual Rockbox plugin.
+
+- **`examples/hello`** -- the minimal case: one `@_cdecl` function, one C
+  caller, proof Swift code executes on-device and can call back into
+  Rockbox. Start here.
+- **`examples/cube`** -- a Swift port of Rockbox's own `apps/plugins/cube.c`
+  demo, a rotating wireframe cube. The bigger example: real per-frame math
+  (rotation, projection, backface culling) running in Swift every frame,
+  not just a one-shot call.
+
+## Layout
+
+```
+common/            shared by every example
+  plugin/            rockbox_shim.{c,h} (Embedded Swift's runtime floor +
+                      soft-float sinf/cosf) and the CRockbox module.modulemap
+  source/            Rockbox.swift, the Swift-facing wrapper over the shim
+examples/<name>/
+  plugin/            the example's own C: <name>.c (plugin_start), SOURCES,
+                      <name>.make
+  source/            the example's own Swift
+  Makefile           sets a few variables, includes mk/common.mk
+mk/common.mk         the actual build logic (swiftc, audit, archive, Rockbox
+                      sync + link, install) -- shared, not per-example
+rockbox/             pinned Rockbox checkout (gitignored, shared build input)
+build/<name>/        build output per example (gitignored)
+```
 
 ## How it fits together
 
 Rockbox plugins are C: the OS calls `plugin_start()`, and every system
 service (display, buttons, files) goes through an `rb->` function-pointer
-table passed in at load time. `plugin/hello.c` is that entry point; it calls
-`swift_hello` (declared `@_cdecl` in `source/Hello.swift`) and displays what
-came back, which is proof the Swift code actually executed on the device
-rather than merely having linked.
+table passed in at load time. Each example's `plugin/<name>.c` is that
+entry point; it calls into the example's Swift (`@_cdecl` functions) and
+uses what comes back -- proof the Swift code actually executed on the
+device, not just linked.
 
-The round trip goes both ways. `plugin/rockbox_shim.h` declares `rb_splash`
--- a fixed-arity wrapper Rockbox's own `rb->splash` needs, since Embedded
-Swift can't call a variadic C function directly -- and `plugin/module.modulemap`
-exposes that header to swiftc's Clang importer as the `CRockbox` module.
-`source/Rockbox.swift` wraps it in a small Swift-facing namespace
-(`Rockbox.splash(...)`), which `swift_hello` calls before returning: Swift
-running on-device, calling back into Rockbox itself, not just being called
-by it. This mirrors the `CRockbox` module / `Rockbox` wrapper split
+The round trip goes both ways. `common/plugin/rockbox_shim.h` declares the C
+surface Swift calls into -- `rb_splash` (a fixed-arity wrapper around
+`rb->splash`, since Embedded Swift can't call a variadic C function
+directly) plus `sinf`/`cosf` for examples doing their own math -- and
+`common/plugin/module.modulemap` exposes that header to swiftc's Clang
+importer as the `CRockbox` module. `common/source/Rockbox.swift` wraps the
+Rockbox-specific part of that (not the plain math) in a small Swift-facing
+namespace, `Rockbox.splash(...)`, shared by every example. This mirrors the
+`CRockbox` module / `Rockbox` wrapper split
 [celeste-swift](https://github.com/colemancda/celeste-swift)'s `ports/iPod`
-uses for its own (much larger) Rockbox port -- the natural place to add
-more of the `rb->` surface (buttons, LCD, etc.) as this grows.
+uses for its own (much larger) Rockbox port.
 
-Even a function as trivial as `n &+ 42` references a small, fixed set of
-runtime symbols Embedded Swift always needs on this target regardless of
-what it calls: a memory allocator, a handful of atomic-refcount primitives
-(harmless as plain, non-atomic operations here -- everything Swift touches
-runs on the plugin's single main thread), one EABI memory-clear helper, and
-a stack-protector pair. `plugin/rockbox_shim.c` provides all of that too --
-nothing about *this* program's logic drives its size, it's Embedded Swift's
-baseline floor on `armv4t-none-none-eabi`.
+Even a function as trivial as hello's `n &+ 42` references a small, fixed
+set of runtime symbols Embedded Swift always needs on this target
+regardless of what it calls: a memory allocator, a handful of
+atomic-refcount primitives (harmless as plain, non-atomic operations here
+-- everything Swift touches runs on the plugin's single main thread), a
+couple of EABI memory-clear helpers, and a stack-protector pair.
+`common/plugin/rockbox_shim.c` provides all of that -- nothing about any
+one example's logic drives its size, it's Embedded Swift's baseline floor
+on `armv4t-none-none-eabi`.
 
 ## Building
 
 Requires a Swift toolchain with a prebuilt Embedded Swift stdlib for
 `armv4t-none-none-eabi` (swift-6.3.2-RELEASE or newer), and Docker on macOS
 (the `arm-elf-eabi-gcc` 9.5 cross toolchain can't be built with an arm64
-Darwin host; on native Linux it builds directly).
+Darwin host; on native Linux it builds directly). The Rockbox checkout and
+cross toolchain are shared across every example -- building a second
+example after the first is much faster.
 
 ```sh
-make toolchain   # once, ~40 min: arm-elf-eabi-gcc into a Docker volume (or natively on Linux)
-make rock        # libhello.a (host swiftc) + Rockbox in-tree build -> build/hello.rock
-make install IPOD=/Volumes/<your-ipod>   # -> /.rockbox/rocks/apps/hello.rock
+make list                                 # show available examples
+make EXAMPLE=hello toolchain               # once, ~40 min (or natively on Linux)
+make EXAMPLE=hello rock                    # -> build/hello/hello.rock
+make EXAMPLE=hello install IPOD=/Volumes/<your-ipod>
 ```
 
-Then on the device: **Plugins → Applications → hello**. It should flash
-"Hello from Swift!" for one second (Swift calling into Rockbox), then
-"Swift says: 42" for three seconds (Rockbox displaying what Swift returned).
+(`EXAMPLE` defaults to `hello`; equivalently `cd examples/hello && make rock`.)
 
-Useful individual targets: `make swift` (just the audited `libhello.a`),
-`make rockbox-tree` (fetch the pinned Rockbox checkout).
+### hello
 
-No UI-simulator target -- this is intentionally device-only. A simulator
-build needs a host-architecture stand-in for the Swift object (Embedded
-Swift can't link `armv4t` code into a host x86_64/arm64 binary); see
-celeste-swift's `ports/iPod`, which uses a small C stub for exactly that,
-for the pattern if this repo grows past hello-world.
+**Plugins → Applications → hello.** Flashes "Hello from Swift!" for one
+second (Swift calling into Rockbox), then "Swift says: 42" for three
+seconds (Rockbox displaying what Swift returned).
+
+### cube
+
+```sh
+make EXAMPLE=cube rock
+make EXAMPLE=cube install IPOD=/Volumes/<your-ipod>
+```
+
+**Plugins → Demos → cube.** Controls (click wheel):
+
+| Button | Action |
+|---|---|
+| LEFT / RIGHT | switch which axis (x/y/z) the wheel controls |
+| scroll wheel | adjust that axis's spin speed (or angle, if paused) |
+| MENU (hold) | cycle draw mode: wireframe / hidden-line |
+| PLAY | pause/resume rotation |
+| SELECT (release) | toggle high-speed spin |
+| MENU (release) | quit |
+
+`examples/cube/source/Cube.swift` is the entire 3D pipeline -- rotation
+matrix, perspective projection, backface culling -- running every frame;
+`examples/cube/plugin/cube.c` is the button/loop/draw-call host, ported
+from the original almost line-for-line. Two differences from the original:
+plain `Float` + the shared shim's `sinf`/`cosf` stand in for its Q14
+fixed-point trig (the ARM940T has no hardware float either way, so
+fixed-point bought the original nothing dtype-safety wouldn't also give
+here), and the `SOLID` filled/shaded draw mode is dropped -- it needs
+Rockbox's `lib/mylcd`+`lib/grey` plugin helper libraries for triangle
+fills, which isn't worth pulling into the build for what this repo is
+demonstrating. `WIREFRAME` and `HIDDEN_LINES` both only need
+`rb->lcd_drawline`, already in the plugin API `cube.c` links against
+directly.
+
+## Adding an example
+
+1. `mkdir -p examples/<name>/{plugin,source}`
+2. Write `source/<Name>.swift` with at least one `@_cdecl` entry point.
+   `import CRockbox` to call `rb_splash`/`sinf`/`cosf`, or the `Rockbox.*`
+   wrapper for Rockbox-specific calls (see `common/source/Rockbox.swift`).
+3. Write `plugin/<name>.c` (`plugin_start`, calling into your Swift),
+   `plugin/SOURCES` (list `<name>.c` and `rockbox_shim.c`), and
+   `plugin/<name>.make` (copy `examples/hello/plugin/hello.make`,
+   substituting the name).
+4. Write `examples/<name>/Makefile` (copy `examples/hello/Makefile`,
+   setting `EXAMPLE`/`MODULE_NAME`/`CATEGORY`/`EXAMPLE_SWIFT_SRC`).
+5. `make EXAMPLE=<name> rock`.
+
+No UI-simulator target -- every example here is intentionally device-only.
+A simulator build needs a host-architecture stand-in for the Swift object
+(Embedded Swift can't link `armv4t` code into a host x86_64/arm64 binary);
+see celeste-swift's `ports/iPod`, which uses a small C stub for exactly
+that, for the pattern if an example here needs it.
