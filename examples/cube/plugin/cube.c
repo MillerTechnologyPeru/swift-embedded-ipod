@@ -3,18 +3,20 @@
  * cube.c -- Rockbox plugin host for the Swift port of Rockbox's own
  * apps/plugins/cube.c demo (see source/Cube.swift for the 3D math this
  * calls into). Owns everything Rockbox-shaped: button mapping, the
- * per-axis speed/angle state machine, the draw loop, and turning
- * cube_project's output into rb->lcd_drawline calls -- ported from the
- * original almost line-for-line, minus the multi-target keypad #ifdef
- * ladder (this repo only targets the iPod Nano 2G's IPOD_4G_PAD) and the
- * SOLID draw mode (needs Rockbox's lib/mylcd + lib/grey plugin helper
- * libraries for triangle fills, not worth pulling in here).
+ * per-axis speed/angle state machine, the draw loop, and (for WIREFRAME/
+ * HIDDEN_LINES) turning cube_project's output into rb->lcd_drawline
+ * calls -- ported from the original almost line-for-line, minus the
+ * multi-target keypad #ifdef ladder (this repo only targets the iPod
+ * Nano 2G's IPOD_4G_PAD). SOLID mode just calls cube_draw_solid, which
+ * does its own rb->lcd_hline calls via the Rockbox.hline Swift wrapper --
+ * see Cube.swift's header comment for why that's a from-scratch scanline
+ * fill rather than the original's lib/mylcd+lib/grey triangle fill.
  *
  * Controls (IPOD_4G_PAD, matching the original's mapping for this
  * keypad):
  *   left/right        switch which axis (x/y/z) LEFT/RIGHT below applies to
  *   scroll wheel       adjust that axis's spin speed (or angle, if paused)
- *   MENU (hold)        cycle draw mode (wireframe / hidden-line)
+ *   MENU (hold)        cycle draw mode (solid / hidden-line / wireframe)
  *   PLAY                pause/resume rotation
  *   SELECT (release)   toggle high-speed spin
  *   MENU (release)     quit
@@ -34,6 +36,9 @@
 extern unsigned char cube_project(float angle_x, float angle_y, float angle_z,
                                    float screen_x_off, float screen_y_off,
                                    int *out_x, int *out_y);
+extern void cube_draw_solid(float angle_x, float angle_y, float angle_z,
+                             float screen_x_off, float screen_y_off,
+                             const unsigned *colors);
 
 #define CUBE_QUIT_PRE      BUTTON_MENU
 #define CUBE_QUIT          (BUTTON_MENU | BUTTON_REL)
@@ -75,7 +80,18 @@ static const struct face faces[6] = {
     { { 9, 6, 10, 1 } },
 };
 
-enum { HIDDEN_LINES, WIREFRAME, NUM_MODES };
+enum { SOLID, HIDDEN_LINES, WIREFRAME, NUM_MODES };
+
+/* Per-face colors, matching the original's face_colors[] (opposite faces
+ * share a color: two red, two green, two blue). LCD_RGBPACK depends on
+ * this target's pixel-format config macros, so it's computed here in C
+ * rather than passed in as a constant Cube.swift would have to encode
+ * some other way. */
+static const unsigned face_colors[6] = {
+    LCD_RGBPACK(255, 0, 0), LCD_RGBPACK(255, 0, 0),
+    LCD_RGBPACK(0, 255, 0), LCD_RGBPACK(0, 255, 0),
+    LCD_RGBPACK(0, 0, 255), LCD_RGBPACK(0, 0, 255),
+};
 
 struct axis {
     const char *label;
@@ -96,10 +112,16 @@ static void cube_draw(int mode)
     bool line_drawn[12] = { false };
     int i, j;
 
+    rb->lcd_clear_display();
+
+    if (mode == SOLID) {
+        cube_draw_solid((float)axes[0].angle, (float)axes[1].angle, (float)axes[2].angle,
+                         (float)(LCD_WIDTH / 2), (float)(LCD_HEIGHT / 2), face_colors);
+        return;
+    }
+
     visible = cube_project((float)axes[0].angle, (float)axes[1].angle, (float)axes[2].angle,
                             (float)(LCD_WIDTH / 2), (float)(LCD_HEIGHT / 2), px, py);
-
-    rb->lcd_clear_display();
 
     if (mode == WIREFRAME) {
         for (i = 0; i < 12; i++)
