@@ -106,7 +106,7 @@ rock: sync
 	mkdir -p $(ROCKBOX_DIR)/build-nano2g; cd $(ROCKBOX_DIR)/build-nano2g; \
 	[ -f Makefile ] || ../tools/configure --target=ipodnano2g --type=n; \
 	make -j$$(nproc) rocks; \
-	arm-elf-eabi-size apps/plugins/$(EXAMPLE).elf 2>/dev/null || true
+	arm-elf-eabi-size apps/plugins/$(EXAMPLE)/$(EXAMPLE).elf 2>/dev/null || true
 	cp $(ROCKBOX_DIR)/build-nano2g/apps/plugins/$(EXAMPLE)/$(EXAMPLE).rock $(BUILD)/
 	@echo "built $(BUILD)/$(EXAMPLE).rock"
 else
@@ -121,7 +121,7 @@ rock: sync
 	    mkdir -p /rockbox/build-nano2g; cd /rockbox/build-nano2g; \
 	    [ -f Makefile ] || ../tools/configure --target=ipodnano2g --type=n; \
 	    make -j$$(nproc) rocks; \
-	    arm-elf-eabi-size apps/plugins/$(EXAMPLE).elf 2>/dev/null || true'
+	    arm-elf-eabi-size apps/plugins/$(EXAMPLE)/$(EXAMPLE).elf 2>/dev/null || true'
 	cp $(ROCKBOX_DIR)/build-nano2g/apps/plugins/$(EXAMPLE)/$(EXAMPLE).rock $(BUILD)/
 	@echo "built $(BUILD)/$(EXAMPLE).rock"
 endif
