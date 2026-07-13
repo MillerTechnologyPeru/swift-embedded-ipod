@@ -151,6 +151,16 @@ void rb_splash(const char *text, int seconds)
     rb->splash(HZ * seconds, text);
 }
 
+void rb_hline(int x1, int x2, int y)
+{
+    rb->lcd_hline(x1, x2, y);
+}
+
+void rb_set_foreground(unsigned color)
+{
+    rb->lcd_set_foreground(color);
+}
+
 /* ------------------------------------------------------------------------ */
 /* Trig, for examples (like cube) doing their own 3D math in Swift. No FPU  */
 /* on the ARM940T and no libm on this freestanding target, so this is a     */
