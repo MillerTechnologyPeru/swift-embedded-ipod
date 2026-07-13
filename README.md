@@ -100,24 +100,25 @@ make EXAMPLE=cube install IPOD=/Volumes/<your-ipod>
 |---|---|
 | LEFT / RIGHT | switch which axis (x/y/z) the wheel controls |
 | scroll wheel | adjust that axis's spin speed (or angle, if paused) |
-| MENU (hold) | cycle draw mode: wireframe / hidden-line |
+| MENU (hold) | cycle draw mode: solid / hidden-line / wireframe |
 | PLAY | pause/resume rotation |
 | SELECT (release) | toggle high-speed spin |
 | MENU (release) | quit |
 
 `examples/cube/source/Cube.swift` is the entire 3D pipeline -- rotation
-matrix, perspective projection, backface culling -- running every frame;
-`examples/cube/plugin/cube.c` is the button/loop/draw-call host, ported
-from the original almost line-for-line. Two differences from the original:
-plain `Float` + the shared shim's `sinf`/`cosf` stand in for its Q14
-fixed-point trig (the ARM940T has no hardware float either way, so
-fixed-point bought the original nothing dtype-safety wouldn't also give
-here), and the `SOLID` filled/shaded draw mode is dropped -- it needs
-Rockbox's `lib/mylcd`+`lib/grey` plugin helper libraries for triangle
-fills, which isn't worth pulling into the build for what this repo is
-demonstrating. `WIREFRAME` and `HIDDEN_LINES` both only need
-`rb->lcd_drawline`, already in the plugin API `cube.c` links against
-directly.
+matrix, perspective projection, backface culling, and (for SOLID) a
+from-scratch scanline triangle rasterizer calling `Rockbox.hline` once
+per row -- running every frame; `examples/cube/plugin/cube.c` is the
+button/loop/draw-call host, ported from the original almost line-for-line.
+Two differences from the original: plain `Float` + the shared shim's
+`sinf`/`cosf` stand in for its Q14 fixed-point trig (the ARM940T has no
+hardware float either way, so fixed-point bought the original nothing
+dtype-safety wouldn't also give here), and SOLID's fill doesn't use
+Rockbox's `lib/mylcd`+`lib/grey` plugin helper libraries the original's
+does -- pulling those into the build wasn't worth it for what this repo
+is demonstrating, and a from-scratch rasterizer is a better showcase of
+Swift calling back into Rockbox per-scanline than a library call would
+be anyway.
 
 ## Adding an example
 
