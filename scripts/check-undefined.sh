@@ -13,7 +13,8 @@ NM="${2:-nm}"
 # __atomic_*     non-atomic stubs in rockbox_shim.c (single-threaded plugin)
 # free/posix_memalign  bump allocator in rockbox_shim.c
 # __stack_chk_*  rockbox_shim.c
-ALLOW='^(__aeabi_|__atomic_|__stack_chk_|posix_memalign$|free$)'
+# rb_splash      Swift -> Rockbox call (rockbox_shim.c; see source/Rockbox.swift)
+ALLOW='^(__aeabi_|__atomic_|__stack_chk_|posix_memalign$|free$|rb_splash$)'
 
 BAD=$("$NM" -u "$OBJ" | awk '{print $NF}' | grep -Ev "$ALLOW" || true)
 
