@@ -1,8 +1,8 @@
-/// The entire Swift side of this plugin: one C-callable entry point,
-/// compiled as Embedded Swift for armv4t-none-none-eabi (the iPod Nano 2G's
-/// FPU-less ARM940T). `plugin/hello.c` calls this and displays the result,
-/// proving Swift code actually ran on the device rather than just linking.
+/// Rockbox calls this from plugin/hello.c's plugin_start. Demonstrates the
+/// full round trip: not just Swift code executing on device, but Swift
+/// calling back into Rockbox itself through the CRockbox shim.
 @_cdecl("swift_hello")
 public func swift_hello(_ n: Int32) -> Int32 {
-    n &+ 42
+    Rockbox.splash("Hello from Swift!", seconds: 1)
+    return n &+ 42
 }
