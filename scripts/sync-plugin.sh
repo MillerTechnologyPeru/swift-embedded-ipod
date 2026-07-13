@@ -15,6 +15,7 @@ PLUGDIR="$ROCKBOX/apps/plugins/hello"
 mkdir -p "$PLUGDIR"
 cp "$HERE"/plugin/hello.c \
    "$HERE"/plugin/rockbox_shim.c \
+   "$HERE"/plugin/rockbox_shim.h \
    "$HERE"/plugin/SOURCES \
    "$HERE"/plugin/hello.make \
    "$PLUGDIR/"
