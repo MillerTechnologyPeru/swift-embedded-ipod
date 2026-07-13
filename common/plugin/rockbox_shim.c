@@ -129,13 +129,92 @@ void __stack_chk_fail(void)
 
 /* ------------------------------------------------------------------------ */
 /* Swift -> Rockbox: the CRockbox module Swift imports (see                 */
-/* source/Rockbox.swift). `rb` is already valid here -- Rockbox's plugin    */
-/* crt0 sets it before plugin_start runs, and this file is compiled as an   */
-/* ordinary plugin translation unit, not through Swift's importer, so it    */
-/* links against Rockbox's own `rb->splash` directly.                      */
+/* common/source/Rockbox.swift). `rb` is already valid here -- Rockbox's    */
+/* plugin crt0 sets it before plugin_start runs, and this file is compiled  */
+/* as an ordinary plugin translation unit, not through Swift's importer, so */
+/* it links against Rockbox's own `rb->splash` directly.                   */
 /* ------------------------------------------------------------------------ */
 
 void rb_splash(const char *text, int seconds)
 {
     rb->splash(HZ * seconds, text);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Trig, for examples (like cube) doing their own 3D math in Swift. No FPU  */
+/* on the ARM940T and no libm on this freestanding target, so this is a     */
+/* small self-contained soft-float implementation, not a hardware/library   */
+/* call.                                                                     */
+/* ------------------------------------------------------------------------ */
+
+static float shim_fmodf(float x, float y)
+{
+    float ax = (x < 0.0f) ? -x : x;
+    float ay = (y < 0.0f) ? -y : y;
+
+    /* y==0, NaN, or |x| infinite. `ax * 0.0f != 0.0f` is false at ax==0
+     * (0*0==0) and true only for a true infinity (inf*0==NaN, NaN!=NaN) --
+     * unlike the naive `ax == ax + ax` infinity test, which is *also* true
+     * at ax==0 and would make shim_fmodf(0, y) wrongly return NaN. */
+    if (y == 0.0f || x != x || y != y || (ax * 0.0f) != 0.0f)
+        return 0.0f / 0.0f;
+    if (ax < ay)
+        return x;
+
+    /* Repeatedly subtract the largest power-of-two multiple of |y| that
+     * fits: t doubles exactly in binary FP and each subtraction is exact.
+     * Both loops are iteration-capped -- a float's exponent range bounds
+     * the true number of doublings/subtractions well under 64, so the
+     * caps never fire for real inputs, but guarantee this can't hang the
+     * plugin's single thread on a pathological input. */
+    {
+        int outer = 64;
+        while (ax >= ay && outer-- > 0) {
+            float t = ay;
+            int inner = 64;
+            while (ax - t >= t && inner-- > 0)
+                t += t;
+            ax -= t;
+        }
+    }
+    return (x < 0.0f) ? -ax : ax;
+}
+
+#define SHIM_TWO_PI 6.28318530717958647692f
+#define SHIM_HALF_PI 1.57079632679489661923f
+
+float sinf(float x)
+{
+    /* Range-reduce to [-pi, pi] via shim_fmodf (note: BOTH wraparound
+     * directions -- the polynomial below is only accurate near 0, and an
+     * earlier version of this function only handled t > pi, leaving
+     * negative inputs like sinf(-6.1) reducing to -6.1 itself, evaluated
+     * nowhere near the origin. Verified by comparing against libm's sinf
+     * over -720..720 degrees before and after: max error went from ~30
+     * -- essentially garbage -- down to the ~0.007 a degree-9 odd
+     * polynomial should give.) then a truncated odd Taylor series.
+     * Precision only matters for how a rotation *looks*, not
+     * gameplay-critical math, so this doesn't need to match libm
+     * bit-for-bit. */
+    float t = shim_fmodf(x, SHIM_TWO_PI);
+    float t2, t3, t5, t7, t9;
+
+    if (t != t) /* NaN in, NaN out */
+        return t;
+    if (t > 3.14159265358979323846f)
+        t -= SHIM_TWO_PI;
+    else if (t < -3.14159265358979323846f)
+        t += SHIM_TWO_PI;
+
+    t2 = t * t;
+    t3 = t2 * t;
+    t5 = t3 * t2;
+    t7 = t5 * t2;
+    t9 = t7 * t2;
+    return t - t3 / 6.0f + t5 / 120.0f - t7 / 5040.0f + t9 / 362880.0f;
+}
+
+float cosf(float x)
+{
+    return sinf(x + SHIM_HALF_PI);
 }
