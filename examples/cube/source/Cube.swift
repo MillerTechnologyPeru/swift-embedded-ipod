@@ -1,23 +1,27 @@
 import CRockbox
 
 /// A Swift port of Rockbox's `apps/plugins/cube.c` demo -- a rotating
-/// wireframe cube. The split mirrors every other example here: this file
-/// is the entire 3D math (rotation, perspective projection, backface
-/// culling), and `plugin/cube.c` is the whole of what's Rockbox-specific
-/// (buttons, the draw loop, `rb->lcd_drawline`). Where the original used
-/// Q14 fixed-point trig (`fp14_sin`/`fp14_cos` from `fixedpoint.h`) to
-/// avoid the target's missing FPU, this uses plain `Float` and the
-/// `sinf`/`cosf` soft-float routines in `common/plugin/rockbox_shim.c` --
-/// the ARM940T has no hardware float either way, so fixed-point bought
-/// the original nothing dtype-safety wouldn't also give here.
+/// cube, in wireframe, hidden-line, or filled/shaded solid. The split
+/// mirrors every other example here: this file is the entire 3D pipeline
+/// (rotation, perspective projection, backface culling, and -- for SOLID
+/// -- the scanline triangle rasterizer), and `plugin/cube.c` is the whole
+/// of what's Rockbox-specific (buttons, the draw loop, deciding which of
+/// this file's entry points to call for the current mode). Where the
+/// original used Q14 fixed-point trig (`fp14_sin`/`fp14_cos` from
+/// `fixedpoint.h`) to avoid the target's missing FPU, this uses plain
+/// `Float` and the `sinf`/`cosf` soft-float routines in
+/// `common/plugin/rockbox_shim.c` -- the ARM940T has no hardware float
+/// either way, so fixed-point bought the original nothing dtype-safety
+/// wouldn't also give here.
 ///
-/// Also dropped: the original's `SOLID` (filled, shaded) draw mode, which
-/// needs Rockbox's `lib/mylcd`+`lib/grey` plugin helper libraries for
-/// triangle fills -- pulling those into the build isn't worth it for what
-/// this repo is demonstrating. `WIREFRAME` and `HIDDEN_LINES` (this
-/// file's `visibleFaces` backface-cull result) both only need
-/// `rb->lcd_drawline`, already in the plugin API `cube.c` links against
-/// directly.
+/// SOLID here doesn't use Rockbox's `lib/mylcd`+`lib/grey` plugin helper
+/// libraries the original's triangle fill does -- `fillTriangle` below is
+/// a small self-contained scanline rasterizer instead, calling back into
+/// `Rockbox.hline` (`common/source/Rockbox.swift`) a row at a time. Pulling
+/// those libraries into the build wasn't worth it for what this repo is
+/// demonstrating; a from-scratch rasterizer is also a better showcase of
+/// Swift calling back into Rockbox per-scanline than a library call would
+/// be.
 
 /// Unrotated cube corners, unit cube (scaled by `dist` below). Order
 /// matches the original's `sommet[8]` exactly, so `edges`/`faces` below
@@ -115,4 +119,73 @@ public func cube_project(
         }
     }
     return visible
+}
+
+/// The x coordinate where the edge from `(ax,ay)` to `(bx,by)` crosses
+/// scanline `y`, or `nil` if that edge is horizontal (`ay == by`) --
+/// zero-height edges (a flat top/bottom on the triangle, or a fully
+/// degenerate triangle) have no single crossing point and contribute
+/// nothing to the fill. This guard is what keeps the division below safe:
+/// `t` is a ratio of two `Int32`s that's only ever computed once `by !=
+/// ay` is known, so it's always finite, and `Int32(Float)` (which traps
+/// on a non-finite value -- see cube_project's doc comment) never sees
+/// one.
+private func edgeX(_ y: Int32, _ ax: Int32, _ ay: Int32, _ bx: Int32, _ by: Int32) -> Int32? {
+    guard by != ay else { return nil }
+    let t = Float(y - ay) / Float(by - ay)
+    return ax + Int32(t * Float(bx - ax))
+}
+
+/// Fills triangle `(x0,y0)-(x1,y1)-(x2,y2)` (screen coordinates, any
+/// winding) in the current foreground color, one `Rockbox.hline` call per
+/// scanline row.
+private func fillTriangle(_ x0: Int32, _ y0: Int32, _ x1: Int32, _ y1: Int32, _ x2: Int32, _ y2: Int32) {
+    var ax = x0, ay = y0, bx = x1, by = y1, cx = x2, cy = y2
+    // Sort the three vertices ascending by y, so the fill can walk top to
+    // bottom in one pass, switching from the a->b to the b->c edge at the
+    // midpoint vertex.
+    if ay > by { swap(&ax, &bx); swap(&ay, &by) }
+    if by > cy { swap(&bx, &cx); swap(&by, &cy) }
+    if ay > by { swap(&ax, &bx); swap(&ay, &by) }
+
+    var y = ay
+    while y <= cy {
+        if let xLong = edgeX(y, ax, ay, cx, cy) {
+            let xShort = y < by ? edgeX(y, ax, ay, bx, by) : edgeX(y, bx, by, cx, cy)
+            if let xShort {
+                Rockbox.hline(min(xLong, xShort), max(xLong, xShort), y)
+            }
+        }
+        y += 1
+    }
+}
+
+/// Rotates and projects the cube like `cube_project`, then fills all
+/// front-facing quads (as two triangles each, matching the original's
+/// `faces[i].corner` winding) in the given per-face colors. `colors` must
+/// have 6 entries (native packed pixel format, e.g. RGB565 on this
+/// target -- `LCD_RGBPACK` computes that on the C side, since it depends
+/// on config macros this freestanding target's Swift can't see).
+@_cdecl("cube_draw_solid")
+public func cube_draw_solid(
+    _ angleXDeg: Float, _ angleYDeg: Float, _ angleZDeg: Float,
+    _ screenXOff: Float, _ screenYOff: Float,
+    _ colors: UnsafePointer<UInt32>
+) {
+    var outX = [Int32](repeating: 0, count: 8)
+    var outY = [Int32](repeating: 0, count: 8)
+    let visible = outX.withUnsafeMutableBufferPointer { xbuf in
+        outY.withUnsafeMutableBufferPointer { ybuf in
+            cube_project(angleXDeg, angleYDeg, angleZDeg, screenXOff, screenYOff,
+                         xbuf.baseAddress!, ybuf.baseAddress!)
+        }
+    }
+
+    for i in 0..<6 {
+        guard visible & (1 << i) != 0 else { continue }
+        let c = faces[i].corners
+        Rockbox.setForeground(colors[i])
+        fillTriangle(outX[c.0], outY[c.0], outX[c.1], outY[c.1], outX[c.2], outY[c.2])
+        fillTriangle(outX[c.0], outY[c.0], outX[c.2], outY[c.2], outX[c.3], outY[c.3])
+    }
 }
