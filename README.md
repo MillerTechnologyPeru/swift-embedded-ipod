@@ -1,2 +1,57 @@
 # swift-embedded-ipod
-Embedded Swift for iPod Classic
+
+Embedded Swift for the iPod Nano 2G, running as a [Rockbox](https://www.rockbox.org)
+plugin. This is a minimal "hello world": `source/Hello.swift` compiles to a
+freestanding ARMv4T object (the Nano 2G's FPU-less ARM940T has no OS, no
+libc, and no Swift runtime beyond what Embedded Swift itself needs), and
+`plugin/hello.c` is the Rockbox plugin that calls into it.
+
+## How it fits together
+
+Rockbox plugins are C: the OS calls `plugin_start()`, and every system
+service (display, buttons, files) goes through an `rb->` function-pointer
+table passed in at load time. `plugin/hello.c` is that entry point; it calls
+`swift_hello` (declared `@_cdecl` in `source/Hello.swift`) and displays what
+came back, which is proof the Swift code actually executed on the device
+rather than merely having linked.
+
+Even a function as trivial as `n &+ 42` references a small, fixed set of
+runtime symbols Embedded Swift always needs on this target: a memory
+allocator, a handful of atomic-refcount primitives (harmless as plain,
+non-atomic operations here -- everything Swift touches runs on the plugin's
+single main thread), one EABI memory-clear helper, and a stack-protector
+pair. `plugin/rockbox_shim.c` is the whole of that -- nothing about *this*
+program drives its size, it's Embedded Swift's baseline floor on
+`armv4t-none-none-eabi`.
+
+Growing this into something that calls back into Rockbox from Swift (LCD
+drawing, button polling, etc.) would add a `module.modulemap` exposing
+`rockbox_shim.h` to swiftc's Clang importer, the way
+[celeste-swift](https://github.com/colemancda/celeste-swift)'s `ports/iPod`
+does for a full game port -- that's the natural next step, just not needed
+for a one-shot hello-world call.
+
+## Building
+
+Requires a Swift toolchain with a prebuilt Embedded Swift stdlib for
+`armv4t-none-none-eabi` (swift-6.3.2-RELEASE or newer), and Docker on macOS
+(the `arm-elf-eabi-gcc` 9.5 cross toolchain can't be built with an arm64
+Darwin host; on native Linux it builds directly).
+
+```sh
+make toolchain   # once, ~40 min: arm-elf-eabi-gcc into a Docker volume (or natively on Linux)
+make rock        # libhello.a (host swiftc) + Rockbox in-tree build -> build/hello.rock
+make install IPOD=/Volumes/<your-ipod>   # -> /.rockbox/rocks/apps/hello.rock
+```
+
+Then on the device: **Plugins → Applications → hello**. It should flash
+"Swift says: 42" for three seconds.
+
+Useful individual targets: `make swift` (just the audited `libhello.a`),
+`make rockbox-tree` (fetch the pinned Rockbox checkout).
+
+No UI-simulator target -- this is intentionally device-only. A simulator
+build needs a host-architecture stand-in for the Swift object (Embedded
+Swift can't link `armv4t` code into a host x86_64/arm64 binary); see
+celeste-swift's `ports/iPod`, which uses a small C stub for exactly that,
+for the pattern if this repo grows past hello-world.
