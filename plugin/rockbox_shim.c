@@ -8,6 +8,10 @@
  * pair. None of the game/plugin logic drives this list -- it's Embedded
  * Swift's baseline runtime floor on armv4t-none-none-eabi.
  *
+ * Also implements rb_splash (rockbox_shim.h) -- the one Rockbox call this
+ * plugin exposes to Swift, so source/Hello.swift can call back into
+ * Rockbox rather than only being called by it.
+ *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
  * as published by the Free Software Foundation; either version 2
@@ -16,6 +20,7 @@
  ****************************************************************************/
 
 #include "plugin.h"
+#include "rockbox_shim.h"
 #include <stdint.h>
 
 /* ------------------------------------------------------------------------ */
@@ -120,4 +125,17 @@ void __stack_chk_fail(void)
     rb->splash(HZ * 3, "stack smashed");
     while (1)
         rb->yield();
+}
+
+/* ------------------------------------------------------------------------ */
+/* Swift -> Rockbox: the CRockbox module Swift imports (see                 */
+/* source/Rockbox.swift). `rb` is already valid here -- Rockbox's plugin    */
+/* crt0 sets it before plugin_start runs, and this file is compiled as an   */
+/* ordinary plugin translation unit, not through Swift's importer, so it    */
+/* links against Rockbox's own `rb->splash` directly.                      */
+/* ------------------------------------------------------------------------ */
+
+void rb_splash(const char *text, int seconds)
+{
+    rb->splash(HZ * seconds, text);
 }
