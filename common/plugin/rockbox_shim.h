@@ -11,6 +11,15 @@
  */
 void rb_splash(const char *text, int seconds);
 
+/* rb->lcd_hline / rb->lcd_set_foreground, for examples doing their own
+ * drawing (see examples/cube's SOLID mode -- a scanline triangle fill
+ * running in Swift, one rb_hline call per row). Neither is variadic; the
+ * forwarding wrapper exists only because `rb` itself (Rockbox's plugin
+ * API table) isn't visible to Swift's Clang importer -- rockbox_shim.c
+ * links against it directly as an ordinary plugin translation unit. */
+void rb_hline(int x1, int x2, int y);
+void rb_set_foreground(unsigned color);
+
 /* No libm on this freestanding target; ARM940T has no FPU either, so
  * these are pure soft-float C, not hardware trig. Declared here (rather
  * than kept file-static in rockbox_shim.c) because examples/cube's Swift
