@@ -118,6 +118,17 @@ void __aeabi_memclr(void *dest, size_t n)
         *d++ = 0;
 }
 
+/* The 4-byte-aligned variant of the above; the compiler picks whichever
+ * matches a given clear's known alignment (examples/cube's corner arrays
+ * pulled this one in, hello never needed it). Same implementation --
+ * nothing here actually depends on the alignment guarantee. */
+void __aeabi_memclr4(void *dest, size_t n)
+{
+    uint8_t *d = (uint8_t *)dest;
+    while (n-- > 0)
+        *d++ = 0;
+}
+
 uintptr_t __stack_chk_guard = 0x5a5a5a5a;
 
 void __stack_chk_fail(void)
